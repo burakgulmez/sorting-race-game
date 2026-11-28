@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sorting Race</title>
+<style>
+  :root {
+    --bg: #f6f1e7; --fg: #2b2118; --muted: #6f6355; --card: #fffaf1; --line: #d8ccb8;
+    --light: #f0d9b5; --dark: #b58863; --accent: #2f6f4f; --bad: #c62828; --bad-soft: rgba(198,40,40,.16);
+    --good-soft: rgba(47,111,79,.18); --hi: #e0a526;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1714; --fg: #efe6d8; --muted: #a8998a; --card: #25201b; --line: #3d342c;
+      --light: #c9b18f; --dark: #8a6646; --accent: #6cc59a; --bad: #ff5a5a; --bad-soft: rgba(255,90,90,.2);
+      --good-soft: rgba(108,197,154,.2); --hi: #f2c14e; }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { margin: 0 0 4px; font-size: 1.8rem; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  label { font-weight: 600; }
+  select, button, input[type=number] { font: inherit; padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+  button:disabled { opacity: .45; cursor: default; }
+  .stats { display: flex; justify-content: space-between; gap: 10px; margin: 0 0 10px; font-weight: 600; flex-wrap: wrap; }
+  .actions { margin-top: 14px; }
+  #msg { margin-top: 14px; padding: 12px 14px; border-radius: 10px; min-height: 48px; border: 1px solid var(--line);
+    background: var(--card); }
+  #msg.bad { border-color: var(--bad); }
+  #msg.win { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+  .help { color: var(--muted); font-size: .9rem; margin-top: 18px; }
+  .square { position: relative; width: 100%; aspect-ratio: 1; }
+  #bars { display: flex; align-items: flex-end; gap: 4px; height: 240px; padding: 8px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+  .bar { flex: 1; border-radius: 6px 6px 2px 2px; background: var(--dark); cursor: pointer; position: relative; display: flex;
+    align-items: flex-end; justify-content: center; color: #fff; font-weight: 700; font-size: .8rem; padding-bottom: 4px; transition: height .15s; }
+  .bar.ok { background: var(--accent); }
+  .bar.sel { background: var(--hi); }
+  .race { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 14px; }
+  .lane { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; }
+  .lane h3 { margin: 0 0 4px; font-size: .95rem; }
+  .lane .mini { display: flex; align-items: flex-end; gap: 2px; height: 80px; }
+  .lane .mini div { flex: 1; background: var(--dark); border-radius: 2px 2px 0 0; }
+  .lane .mini div.hot { background: var(--bad); }
+  .lane .mini div.ok { background: var(--accent); }
+  .lane small { color: var(--muted); display: block; margin-top: 4px; }
+  .lane.fin { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>📊 Sorting Race</h1>
+  <p class="sub">Sort the bars from shortest to tallest by swapping them — then race your swap count against classic algorithms.</p>
+  <div class="card row">
+    <label for="n">Bars:</label>
+    <select id="n"><option>6</option><option selected>8</option><option>10</option><option>12</option></select>
+    <button class="primary" id="new">New shuffle</button>
+  </div>
+  <div style="height:16px"></div>
+  <div class="stats"><span id="count"></span><span id="status"></span></div>
+  <div id="bars"></div>
+  <div id="msg"></div>
+  <div class="actions row">
+    <button id="undo">Undo</button>
+    <button id="hint">💡 Hint</button>
+    <button id="race" class="primary">🏁 Start the race</button>
+  </div>
+  <div class="race" id="lanes"></div>
+  <p class="help">Click a bar, then click another bar to swap them. Bars already in their final place turn green.
+    The fewest swaps that can ever sort the list is (number of bars) − (number of cycles), and that is your target.
+    In the race every algorithm sorts the same starting shuffle; the counters show <b>comparisons</b> and <b>swaps/writes</b>.</p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let start = [], arr = [], sel = null, history = [], raceTimer = null;
+
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function minSwaps(a) { const seen = new Array(a.length).fill(false); let cycles = 0;
+  for (let i = 0; i < a.length; i++) if (!seen[i]) { cycles++; for (let j = i; !seen[j]; j = a[j] - 1) seen[j] = true; } return a.length - cycles; }
+const sorted = a => a.every((v, i) => v === i + 1);
+
+function render() {
+  const box = $("bars"); box.innerHTML = ""; const n = arr.length;
+  arr.forEach((v, i) => {
+    const b = document.createElement("div");
+    b.className = "bar" + (v === i + 1 ? " ok" : "") + (sel === i ? " sel" : "");
+    b.style.height = `${(v / n) * 100}%`; b.textContent = v;
+    b.onclick = () => click(i); box.appendChild(b);
+  });
+  const best = minSwaps(start);
+  $("count").textContent = `Your swaps: ${history.length} · Best possible: ${best}`;
+  $("undo").disabled = !history.length;
+  const msg = $("msg"); msg.className = ""; $("status").textContent = "";
+  if (sorted(arr)) { msg.className = "win"; $("status").textContent = "🏆 Sorted";
+    msg.textContent = history.length === best ? `Perfect! ${best} swaps is the minimum. Start the race to see how the algorithms do.`
+      : `Sorted in ${history.length} swaps (minimum ${best}). Start the race to compare.`; }
+  else msg.textContent = sel === null ? `Pick a bar. At least ${minSwaps(arr)} more swaps are needed.` : `Now click the bar to swap with bar ${arr[sel]}.`;
+}
+function click(i) {
+  if (sel === null) sel = i;
+  else { if (sel !== i) { [arr[sel], arr[i]] = [arr[i], arr[sel]]; history.push([sel, i]); } sel = null; }
+  render();
+}
+
+// Each algorithm is a generator that yields {a, hot, cmp, sw} after every comparison or swap
+function* bubble(a) { let cmp = 0, sw = 0; for (let i = 0; i < a.length; i++) for (let j = 0; j < a.length - 1 - i; j++) {
+  cmp++; if (a[j] > a[j + 1]) { [a[j], a[j + 1]] = [a[j + 1], a[j]]; sw++; } yield { hot: [j, j + 1], cmp, sw }; } }
+function* selection(a) { let cmp = 0, sw = 0; for (let i = 0; i < a.length; i++) { let m = i;
+  for (let j = i + 1; j < a.length; j++) { cmp++; if (a[j] < a[m]) m = j; yield { hot: [m, j], cmp, sw }; }
+  if (m !== i) { [a[i], a[m]] = [a[m], a[i]]; sw++; yield { hot: [i, m], cmp, sw }; } } }
+function* insertion(a) { let cmp = 0, sw = 0; for (let i = 1; i < a.length; i++) for (let j = i; j > 0; j--) {
+  cmp++; if (a[j - 1] <= a[j]) { yield { hot: [j - 1, j], cmp, sw }; break; }
+  [a[j - 1], a[j]] = [a[j], a[j - 1]]; sw++; yield { hot: [j - 1, j], cmp, sw }; } }
+function* quick(a) { let cmp = 0, sw = 0; const st = [[0, a.length - 1]];
+  while (st.length) { const [lo, hi] = st.pop(); if (lo >= hi) continue; const p = a[hi]; let i = lo;
+    for (let j = lo; j < hi; j++) { cmp++; if (a[j] < p) { if (i !== j) { [a[i], a[j]] = [a[j], a[i]]; sw++; } i++; } yield { hot: [j, hi], cmp, sw }; }
+    if (i !== hi) { [a[i], a[hi]] = [a[hi], a[i]]; sw++; } yield { hot: [i], cmp, sw }; st.push([lo, i - 1], [i + 1, hi]); } }
+function* merge(a) { let cmp = 0, sw = 0; const n = a.length;
+  for (let w = 1; w < n; w *= 2) for (let lo = 0; lo < n - w; lo += 2 * w) {
+    const mid = lo + w, hi = Math.min(lo + 2 * w, n), L = a.slice(lo, mid), R = a.slice(mid, hi); let i = 0, j = 0, k = lo;
+    while (i < L.length || j < R.length) { if (i < L.length && j < R.length) cmp++;
+      a[k] = (j >= R.length || (i < L.length && L[i] <= R[j])) ? L[i++] : R[j++]; sw++; yield { hot: [k], cmp, sw }; k++; } } }
+const ALGOS = [["Bubble sort", bubble, "swaps"], ["Selection sort", selection, "swaps"], ["Insertion sort", insertion, "swaps"],
+  ["Quick sort", quick, "swaps"], ["Merge sort", merge, "writes"]];
+
+function race() {
+  clearInterval(raceTimer); const lanes = $("lanes"); lanes.innerHTML = "";
+  const runs = ALGOS.map(([name, fn, unit]) => {
+    const a = start.slice(), el = document.createElement("div"); el.className = "lane";
+    el.innerHTML = `<h3>${name}</h3><div class="mini"></div><small>0 comparisons · 0 ${unit}</small>`; lanes.appendChild(el);
+    return { name, unit, a, it: fn(a), el, last: { hot: [], cmp: 0, sw: 0 }, done: false };
+  });
+  const paint = r => { const m = r.el.querySelector(".mini"); m.innerHTML = "";
+    r.a.forEach((v, i) => { const d = document.createElement("div"); d.style.height = `${(v / r.a.length) * 100}%`;
+      d.className = r.done ? "ok" : r.last.hot.includes(i) ? "hot" : ""; m.appendChild(d); });
+    r.el.querySelector("small").textContent = `${r.last.cmp} comparisons · ${r.last.sw} ${r.unit}`; r.el.classList.toggle("fin", r.done); };
+  runs.forEach(paint);
+  raceTimer = setInterval(() => {
+    let live = 0;
+    for (const r of runs) { if (r.done) continue; const s = r.it.next(); if (s.done) { r.done = true; r.last.hot = []; } else { r.last = s.value; live++; } paint(r); }
+    if (!live) { clearInterval(raceTimer);
+      const mine = sorted(arr) ? history.length : null;
+      const swapRuns = runs.filter(r => r.unit === "swaps").sort((x, y) => x.last.sw - y.last.sw);
+      $("msg").className = ""; $("msg").innerHTML = `<strong>Race finished.</strong> Fewest swaps among swap-based algorithms: ${swapRuns[0].name} (${swapRuns[0].last.sw}).` +
+        (mine !== null ? ` You used ${mine} swaps${mine <= swapRuns[0].last.sw ? " — you beat or tied every algorithm!" : "."}` : " Sort the bars yourself to join the race.") +
+        ` Selection sort never needs more swaps than bars, but it makes many comparisons.`; }
+  }, 120);
+}
+
+function newGame() { clearInterval(raceTimer); $("lanes").innerHTML = ""; const n = +$("n").value;
+  do start = shuffle([...Array(n).keys()].map(i => i + 1)); while (sorted(start)); arr = start.slice(); sel = null; history = []; render(); }
+$("new").onclick = newGame;
+$("race").onclick = race;
+$("undo").onclick = () => { const [i, j] = history.pop(); [arr[i], arr[j]] = [arr[j], arr[i]]; sel = null; render(); };
+$("hint").onclick = () => { // a swap that puts at least one bar in its final place (always part of an optimal sequence)
+  const i = arr.findIndex((v, k) => v !== k + 1); if (i < 0) return; const j = arr.indexOf(i + 1);
+  sel = null; render(); $("msg").innerHTML = `<strong>Hint:</strong> swap bar ${arr[i]} with bar ${arr[j]} — that puts ${i + 1} in its final place.`; };
+newGame();
+</script>
+</body>
+</html>
